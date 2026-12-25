@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ku" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>8Ball Transparent Overlay</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    html, body {
+      background: transparent !important;
+      background-color: rgba(0, 0, 0, 0) !important;
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+    }
+
+    .toolbar {
+      position: fixed;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 8px;
+      padding: 7px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 10;
+    }
+
+    .toolbar.compact {
+      right: auto;
+      width: auto;
+      padding: 5px 8px;
+    }
+
+    .toolbar.compact .controls-body,
+    .toolbar.compact .title {
+      display: none;
+    }
+
+    .top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #38bdf8;
+    }
+
+    .btn-group {
+      display: flex;
+      gap: 5px;
+    }
+
+    button {
+      background: rgba(30, 41, 59, 0.9);
+      color: #fff;
+      border: 1px solid #475569;
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.active {
+      background: #0284c7;
+      border-color: #38bdf8;
+    }
+
+    .controls-body {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .control-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 10px;
+      color: #cbd5e1;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 16px;
+      accent-color: #38bdf8;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="toolbar" id="toolbar">
+    <div class="top-row">
+      <span class="title">🎱 Aim Overlay</span>
+      <div class="btn-group">
+        <button id="lockBtn">قوفڵ</button>
+        <button id="resetBtn">ڕێکخستنەوە</button>
+        <button id="toggleBtn">بچووککردنەوە</button>
+      </div>
+    </div>
+
+    <div class="controls-body" id="controlsBody">
+      <div class="control-item">
+        <label>پانی مێز (W)</label>
+        <input type="range" id="tableW" min="150" max="900" value="320">
+      </div>
+      <div class="control-item">
+        <label>بەرزی مێز (H)</label>
+        <input type="range" id="tableH" min="120" max="700" value="480">
+      </div>
+      <div class="control-item">
+        <label>چەپ / ڕاست (X)</label>
+        <input type="range" id="tableX" min="0" max="500" value="30">
+      </div>
+      <div class="control-item">
+        <label>سەرەوە / خوارەوە (Y)</label>
+        <input type="range" id="tableY" min="0" max="500" value="100">
+      </div>
+    </div>
+  </div>
+
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    const toolbar = document.getElementById('toolbar');
+    const toggleBtn = document.getElementById('toggleBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const lockBtn = document.getElementById('lockBtn');
+
+    const tableWInput = document.getElementById('tableW');
+    const tableHInput = document.getElementById('tableH');
+    const tableXInput = document.getElementById('tableX');
+    const tableYInput = document.getElementById('tableY');
+
+    let width, height;
+    let isLocked = false;
+
+    const table = {
+      x: 30,
+      y: 100,
+      w: 320,
+      h: 480
+    };
+
+    const cueBall = { x: 190, y: 400, r: 15 };
+    const aimPoint = { x: 190, y: 220, r: 17 };
+
+    let dragging = null;
+
+    function resize() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+
+      tableWInput.max = width;
+      tableHInput.max = height;
+      tableXInput.max = Math.max(50, width - 80);
+      tableYInput.max = Math.max(50, height - 80);
+    }
+
+    function resetPositions() {
+      if (isLocked) return;
+      table.w = Math.min(width - 30, 340);
+      table.h = Math.min(height - 130, 500);
+      table.x = (width - table.w) / 2;
+      table.y = (height - table.h) / 2 + 15;
+
+      tableWInput.value = table.w;
+      tableHInput.value = table.h;
+      tableXInput.value = table.x;
+      tableYInput.value = table.y;
+
+      cueBall.x = table.x + table.w / 2;
+      cueBall.y = table.y + table.h * 0.72;
+
+      aimPoint.x = table.x + table.w / 2;
+      aimPoint.y = table.y + table.h * 0.28;
+    }
+
+    function traceRay(startX, startY, dx, dy, bounces = 2) {
+      let points = [{ x: startX, y: startY }];
+      let x = startX;
+      let y = startY;
+      let vx = dx;
+      let vy = dy;
+
+      const minX = table.x;
+      const maxX = table.x + table.w;
+      const minY = table.y;
+      const maxY = table.y + table.h;
+
+      for (let i = 0; i < bounces; i++) {
+        let tMin = Infinity;
+        let hitVertical = false;
+
+        if (vx > 0) {
+          let t = (maxX - x) / vx;
+          if (t < tMin) { tMin = t; hitVertical = true; }
+        } else if (vx < 0) {
+          let t = (minX - x) / vx;
+          if (t < tMin) { tMin = t; hitVertical = true; }
+        }
+
+        if (vy > 0) {
+          let t = (maxY - y) / vy;
+          if (t < tMin) { tMin = t; hitVertical = false; }
+        } else if (vy < 0) {
+          let t = (minY - y) / vy;
+          if (t < tMin) { tMin = t; hitVertical = false; }
+        }
+
+        if (tMin === Infinity || tMin < 0) break;
+
+        x += vx * tMin;
+        y += vy * tMin;
+        points.push({ x, y });
+
+        if (hitVertical) vx = -vx;
+        else vy = -vy;
+      }
+
+      return points;
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, width, height);
+
+      // چوارچێوەی مێز (تەنها کاتێک قوفڵ نەکراوە تۆختر دیارە)
+      ctx.strokeStyle = isLocked ? 'rgba(56, 189, 248, 0.22)' : 'rgba(56, 189, 248, 0.7)';
+      ctx.lineWidth = isLocked ? 1 : 2;
+      ctx.strokeRect(table.x, table.y, table.w, table.h);
+
+      // ٦ کونەکەی مێز
+      const pockets = [
+        { x: table.x, y: table.y },
+        { x: table.x + table.w, y: table.y },
+        { x: table.x, y: table.y + table.h / 2 },
+        { x: table.x + table.w, y: table.y + table.h / 2 },
+        { x: table.x, y: table.y + table.h },
+        { x: table.x + table.w, y: table.y + table.h }
+      ];
+
+      ctx.fillStyle = isLocked ? 'rgba(250, 204, 21, 0.35)' : 'rgba(250, 204, 21, 0.8)';
+      pockets.forEach(p => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // هەژمارکردنی گۆشە و خەتەکان
+      const angle = Math.atan2(aimPoint.y - cueBall.y, aimPoint.x - cueBall.x);
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+
+      const rayPoints = traceRay(cueBall.x, cueBall.y, dx, dy, 2);
+
+      if (rayPoints.length > 1) {
+        // خەتی یەکەم (سەوز)
+        ctx.beginPath();
+        ctx.moveTo(rayPoints[0].x, rayPoints[0].y);
+        ctx.lineTo(rayPoints[1].x, rayPoints[1].y);
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // خەتی گەڕانەوە (زەردی پچڕپچڕ)
+        if (rayPoints.length > 2) {
+          ctx.beginPath();
+          ctx.setLineDash([5, 5]);
+          ctx.moveTo(rayPoints[1].x, rayPoints[1].y);
+          ctx.lineTo(rayPoints[2].x, rayPoints[2].y);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // بازنەی تۆپی سپی
+      ctx.beginPath();
+      ctx.arc(cueBall.x, cueBall.y, cueBall.r, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cueBall.x, cueBall.y, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      // بازنەی ئامانج (سوور)
+      ctx.beginPath();
+      ctx.arc(aimPoint.x, aimPoint.y, aimPoint.r, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(aimPoint.x, aimPoint.y, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+
+      requestAnimationFrame(draw);
+    }
+
+    function getPos(e) {
+      if (e.touches && e.touches.length > 0) {
+        return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
+      return { x: e.clientX, y: e.clientY };
+    }
+
+    function onStart(e) {
+      const pos = getPos(e);
+      const distCue = Math.hypot(pos.x - cueBall.x, pos.y - cueBall.y);
+      const distAim = Math.hypot(pos.x - aimPoint.x, pos.y - aimPoint.y);
+
+      if (distAim <= aimPoint.r + 20) {
+        dragging = aimPoint;
+      } else if (distCue <= cueBall.r + 20) {
+        dragging = cueBall;
+      }
+    }
+
+    function onMove(e) {
+      if (!dragging) return;
+      const pos = getPos(e);
+      dragging.x = pos.x;
+      dragging.y = pos.y;
+    }
+
+    function onEnd() {
+      dragging = null;
+    }
+
+    canvas.addEventListener('mousedown', onStart);
+    canvas.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onEnd);
+
+    canvas.addEventListener('touchstart', onStart, { passive: false });
+    canvas.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+
+    tableWInput.addEventListener('input', () => { if (!isLocked) table.w = Number(tableWInput.value); });
+    tableHInput.addEventListener('input', () => { if (!isLocked) table.h = Number(tableHInput.value); });
+    tableXInput.addEventListener('input', () => { if (!isLocked) table.x = Number(tableXInput.value); });
+    tableYInput.addEventListener('input', () => { if (!isLocked) table.y = Number(tableYInput.value); });
+
+    lockBtn.addEventListener('click', () => {
+      isLocked = !isLocked;
+      lockBtn.classList.toggle('active', isLocked);
+      lockBtn.textContent = isLocked ? 'قوفڵکراوە' : 'قوفڵ';
+      [tableWInput, tableHInput, tableXInput, tableYInput].forEach(el => el.disabled = isLocked);
+    });
+
+    toggleBtn.addEventListener('click', () => {
+      toolbar.classList.toggle('compact');
+      toggleBtn.textContent = toolbar.classList.contains('compact') ? 'کردنەوە' : 'بچووککردنەوە';
+    });
+
+    resetBtn.addEventListener('click', resetPositions);
+    window.addEventListener('resize', resize);
+
+    resize();
+    resetPositions();
+    draw();
+  </script>
+</body>
+</html>
